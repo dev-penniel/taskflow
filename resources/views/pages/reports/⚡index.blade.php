@@ -2,6 +2,7 @@
 
 use App\Enums\TaskStatus;
 use App\Models\Task;
+use App\Support\BusinessContext;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -50,6 +51,8 @@ new #[Title('Reports')] class extends Component
     private function baseTaskQuery(): Builder
     {
         return Task::query()
+            ->visibleTo(auth()->user())
+            ->when(app(BusinessContext::class)->id(), fn (Builder $query, $businessId) => $query->where('tasks.business_id', $businessId))
             ->when($this->from !== '', fn (Builder $query) => $query->whereDate('tasks.created_at', '>=', $this->from))
             ->when($this->to !== '', fn (Builder $query) => $query->whereDate('tasks.created_at', '<=', $this->to));
     }
@@ -177,7 +180,11 @@ new #[Title('Reports')] class extends Component
     <x-page-header
         :title="__('Reports')"
         :description="__('Understand task progress across projects, teammates and deadlines.')"
-    />
+    >
+        <x-slot:actions>
+            <x-help-link help-key="reports" />
+        </x-slot:actions>
+    </x-page-header>
 
     <div class="tf-surface p-5">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-end">

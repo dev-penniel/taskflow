@@ -193,6 +193,83 @@
         @apply bg-gradient-to-r from-brand-600 via-brand-500 to-mint-500 bg-clip-text text-transparent dark:from-brand-300 dark:via-brand-400 dark:to-mint-300;
     }
 
+    /* Long-form help content ---------------------------------------------- */
+    .tf-prose {
+        @apply text-sm leading-7 text-zinc-600 dark:text-zinc-300;
+    }
+
+    .tf-prose > * + * {
+        @apply mt-4;
+    }
+
+    .tf-prose h2 {
+        @apply mt-8 text-lg font-semibold tracking-tight text-zinc-900 first:mt-0 dark:text-white;
+    }
+
+    .tf-prose h3 {
+        @apply mt-6 text-base font-semibold text-zinc-900 dark:text-white;
+    }
+
+    .tf-prose p {
+        @apply leading-7;
+    }
+
+    .tf-prose strong {
+        @apply font-semibold text-zinc-900 dark:text-white;
+    }
+
+    .tf-prose a {
+        @apply font-medium text-brand-600 underline decoration-brand-300 underline-offset-2 transition hover:text-brand-700 dark:text-brand-300 dark:decoration-brand-500/50 dark:hover:text-brand-200;
+    }
+
+    .tf-prose ul {
+        @apply list-disc space-y-1.5 pl-5;
+    }
+
+    .tf-prose ol {
+        @apply list-decimal space-y-1.5 pl-5;
+    }
+
+    .tf-prose li::marker {
+        @apply text-brand-400;
+    }
+
+    .tf-prose blockquote {
+        @apply rounded-xl border-l-4 border-brand-300 bg-brand-50/60 px-4 py-3 text-zinc-600 italic dark:border-brand-500/40 dark:bg-brand-500/10 dark:text-zinc-300;
+    }
+
+    .tf-prose code {
+        @apply rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[0.8em] text-zinc-800 dark:bg-white/10 dark:text-zinc-100;
+    }
+
+    .tf-prose pre {
+        @apply overflow-x-auto rounded-xl bg-zinc-900 p-4 text-xs text-zinc-100 dark:bg-zinc-950;
+    }
+
+    .tf-prose pre code {
+        @apply bg-transparent p-0 text-inherit;
+    }
+
+    .tf-prose table {
+        @apply w-full border-collapse text-left text-sm;
+    }
+
+    .tf-prose th {
+        @apply bg-zinc-50 px-3 py-2 font-semibold text-zinc-900 dark:bg-white/5 dark:text-white;
+    }
+
+    .tf-prose td {
+        @apply border-t border-zinc-100 px-3 py-2 dark:border-white/5;
+    }
+
+    .tf-prose img {
+        @apply rounded-xl border border-zinc-200 dark:border-white/10;
+    }
+
+    .tf-prose hr {
+        @apply border-zinc-200 dark:border-white/10;
+    }
+
     /* Icon tiles ---------------------------------------------------------- */
     .tf-icon-tile {
         @apply flex size-10 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-600 ring-1 ring-zinc-200/70 dark:bg-white/5 dark:text-zinc-300 dark:ring-white/10;

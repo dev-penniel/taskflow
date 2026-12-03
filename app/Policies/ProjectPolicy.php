@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Enums\Permission;
 use App\Models\Project;
 use App\Models\User;
 
@@ -12,7 +13,9 @@ class ProjectPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isAdmin()
+            || $user->accessibleBusinesses()->exists()
+            || $user->hasPermission(Permission::CreateProjects);
     }
 
     /**
@@ -20,7 +23,7 @@ class ProjectPolicy
      */
     public function view(User $user, Project $project): bool
     {
-        return $user->isAdmin() || $project->owner_id === $user->id;
+        return $project->isVisibleTo($user);
     }
 
     /**
@@ -28,7 +31,19 @@ class ProjectPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        if ($user->hasPermission(Permission::CreateProjects) && $user->accessibleBusinesses()->exists()) {
+            return true;
+        }
+
+        return $user->accessibleBusinesses()
+            ->whereHas('members', fn ($query) => $query
+                ->whereKey($user->id)
+                ->whereIn('business_user.role', ['business_admin', 'project_manager']))
+            ->exists();
     }
 
     /**
@@ -36,7 +51,8 @@ class ProjectPolicy
      */
     public function update(User $user, Project $project): bool
     {
-        return $user->isAdmin();
+        return $project->isManageableBy($user)
+            || ($user->hasPermission(Permission::ManageProjects) && $project->isVisibleTo($user));
     }
 
     /**
@@ -44,6 +60,22 @@ class ProjectPolicy
      */
     public function delete(User $user, Project $project): bool
     {
-        return $user->isAdmin();
+        return $this->update($user, $project);
+    }
+
+    /**
+     * Determine whether the user can archive the project.
+     */
+    public function archive(User $user, Project $project): bool
+    {
+        return $this->update($user, $project);
+    }
+
+    /**
+     * Determine whether the user can manage project members.
+     */
+    public function manageMembers(User $user, Project $project): bool
+    {
+        return $this->update($user, $project);
     }
 }

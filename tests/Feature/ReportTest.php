@@ -1,5 +1,8 @@
 <?php
 
+use App\Enums\BusinessRole;
+use App\Enums\MemberRole;
+use App\Enums\Permission;
 use App\Enums\TaskStatus;
 use App\Models\Project;
 use App\Models\Task;
@@ -68,4 +71,30 @@ test('regular users cannot view reports', function () {
     $user = User::factory()->create();
 
     $this->actingAs($user)->get(route('reports.index'))->assertForbidden();
+});
+
+test('report totals are limited to work the reporter can see', function () {
+    $reporter = User::factory()->create(['permissions' => [Permission::ViewReports->value]]);
+
+    $visibleProject = Project::factory()->create(['name' => 'Visible Project']);
+    $visibleProject->business->members()->attach($reporter->id, [
+        'role' => BusinessRole::Viewer->value,
+        'is_active' => true,
+    ]);
+    $visibleProject->members()->attach($reporter->id, ['role' => MemberRole::Viewer->value]);
+
+    Task::factory()->create([
+        'project_id' => $visibleProject->id,
+        'title' => 'Visible report task',
+    ]);
+
+    Task::factory()->create(['title' => 'Hidden report task']);
+
+    $this->actingAs($reporter);
+
+    $component = Livewire::test('pages::reports.index')
+        ->assertSee('Visible Project')
+        ->assertDontSee('Hidden report task');
+
+    expect($component->instance()->summary()['total'])->toBe(1);
 });

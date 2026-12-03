@@ -4,7 +4,11 @@ use App\Enums\ProjectStatus;
 use App\Enums\TaskStatus;
 use App\Models\Project;
 use App\Models\Task;
+use App\Models\Tutorial;
 use App\Models\User;
+use App\Support\BusinessContext;
+use App\Support\LearningSettings;
+use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use Livewire\Attributes\Computed;
@@ -21,18 +25,26 @@ new #[Title('Dashboard')] class extends Component
     #[Computed]
     public function adminStats(): array
     {
+        $businessId = app(BusinessContext::class)->id();
+
+        $projects = Project::query()
+            ->when($businessId, fn ($query) => $query->where('business_id', $businessId));
+
+        $tasks = Task::query()
+            ->when($businessId, fn ($query) => $query->where('business_id', $businessId));
+
         return [
             'users' => User::count(),
             'active_users' => User::where('is_active', true)->count(),
-            'projects' => Project::count(),
-            'active_projects' => Project::where('status', ProjectStatus::Active)->count(),
-            'tasks' => Task::count(),
-            'pending' => Task::where('status', TaskStatus::Pending)->count(),
-            'in_progress' => Task::where('status', TaskStatus::InProgress)->count(),
-            'completed' => Task::where('status', TaskStatus::Completed)->count(),
-            'blocked' => Task::where('status', TaskStatus::Blocked)->count(),
-            'overdue' => Task::overdue()->count(),
-            'open' => Task::where('status', '!=', TaskStatus::Completed)->count(),
+            'projects' => (clone $projects)->count(),
+            'active_projects' => (clone $projects)->where('status', ProjectStatus::Active)->count(),
+            'tasks' => (clone $tasks)->count(),
+            'pending' => (clone $tasks)->where('status', TaskStatus::Pending)->count(),
+            'in_progress' => (clone $tasks)->where('status', TaskStatus::InProgress)->count(),
+            'completed' => (clone $tasks)->where('status', TaskStatus::Completed)->count(),
+            'blocked' => (clone $tasks)->where('status', TaskStatus::Blocked)->count(),
+            'overdue' => (clone $tasks)->overdue()->count(),
+            'open' => (clone $tasks)->where('status', '!=', TaskStatus::Completed)->count(),
         ];
     }
 
@@ -44,7 +56,9 @@ new #[Title('Dashboard')] class extends Component
     #[Computed]
     public function myStats(): array
     {
-        $tasks = Task::assignedTo(Auth::user());
+        $tasks = Task::query()
+            ->assignedTo(Auth::user())
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId));
 
         return [
             'total' => (clone $tasks)->count(),
@@ -70,6 +84,7 @@ new #[Title('Dashboard')] class extends Component
                 'tasks',
                 'tasks as completed_tasks_count' => fn ($query) => $query->where('status', TaskStatus::Completed->value),
             ])
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->latest()
             ->take(5)
             ->get();
@@ -85,6 +100,7 @@ new #[Title('Dashboard')] class extends Component
     {
         return Task::query()
             ->with(['project', 'assignedUser'])
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->latest()
             ->take(6)
             ->get();
@@ -101,6 +117,7 @@ new #[Title('Dashboard')] class extends Component
         return Task::query()
             ->assignedTo(Auth::user())
             ->with('project')
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->where('status', '!=', TaskStatus::Completed->value)
             ->whereNotNull('due_date')
             ->whereDate('due_date', '>=', today())
@@ -120,9 +137,47 @@ new #[Title('Dashboard')] class extends Component
         return Task::query()
             ->assignedTo(Auth::user())
             ->with('project')
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->latest()
             ->take(5)
             ->get();
+    }
+
+    /**
+     * Get the tutorial that should introduce TaskFlow to this user.
+     */
+    #[Computed]
+    public function onboardingTutorial(): ?Tutorial
+    {
+        $user = auth()->user();
+
+        if (! LearningSettings::tutorialsEnabled()
+            || ! LearningSettings::autoIntroduceTutorials()
+            || ! $user->wantsTutorials()
+            || ! $user->wantsTutorialAutoIntro()
+            || $user->hasDismissedOnboardingPrompt()
+            || $user->tutorialProgress()->exists()) {
+            return null;
+        }
+
+        return Tutorial::query()
+            ->active()
+            ->where('auto_introduce', true)
+            ->orderBy('position')
+            ->orderBy('id')
+            ->get()
+            ->first(fn (Tutorial $tutorial) => $tutorial->isAvailableTo($user)
+                && $tutorial->visibleStepsFor($user)->isNotEmpty());
+    }
+
+    /**
+     * Dismiss the dashboard onboarding prompt.
+     */
+    public function dismissOnboardingPrompt(): void
+    {
+        auth()->user()->dismissOnboardingPrompt();
+
+        Flux::toast(variant: 'success', text: __('Onboarding prompt dismissed. You can still launch tours from your tutorial settings.'));
     }
 }; ?>
 
@@ -138,6 +193,8 @@ new #[Title('Dashboard')] class extends Component
     };
     $totalTasks = $isAdmin ? $stats['tasks'] : $stats['total'];
     $openTasks = $isAdmin ? $stats['open'] : $stats['total'] - $stats['completed'];
+    $onboardingTutorial = $this->onboardingTutorial;
+    $knowledgeBaseEnabled = LearningSettings::knowledgeBaseEnabled();
     $statusColors = [
         TaskStatus::Pending->value => 'bg-zinc-300 dark:bg-zinc-500',
         TaskStatus::InProgress->value => 'bg-blue-400',
@@ -248,6 +305,35 @@ new #[Title('Dashboard')] class extends Component
         </div>
     </section>
 
+    @if ($onboardingTutorial)
+        <section class="tf-panel border-brand-200/80 bg-gradient-to-br from-brand-50/80 to-mint-50/40 dark:border-brand-500/20 dark:from-brand-500/10 dark:to-mint-500/5">
+            <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div class="flex items-start gap-3">
+                    <span class="tf-icon-tile-brand size-11">
+                        <flux:icon name="sparkles" variant="micro" class="size-5" />
+                    </span>
+
+                    <div>
+                        <p class="tf-eyebrow">{{ __('Welcome tour') }}</p>
+                        <p class="mt-1 text-sm font-semibold text-zinc-900 dark:text-white">{{ $onboardingTutorial->title }}</p>
+                        <p class="mt-0.5 max-w-xl text-sm text-zinc-600 dark:text-zinc-300">
+                            {{ $onboardingTutorial->description ?: __('A short walkthrough of the places you will use most.') }}
+                        </p>
+                    </div>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-2">
+                    <flux:button :href="route('help.tutorials.start', $onboardingTutorial)" variant="primary" icon="play" wire:navigate>
+                        {{ __('Take the tour') }}
+                    </flux:button>
+                    <flux:button wire:click="dismissOnboardingPrompt" variant="ghost" icon="x-mark">
+                        {{ __('Dismiss') }}
+                    </flux:button>
+                </div>
+            </div>
+        </section>
+    @endif
+
     @if ($isAdmin)
         <section aria-labelledby="admin-statistics">
             <flux:heading id="admin-statistics" class="sr-only">{{ __('Administrator statistics') }}</flux:heading>
@@ -330,6 +416,76 @@ new #[Title('Dashboard')] class extends Component
             </div>
         </section>
     @endif
+
+    <section id="quick-actions" class="tf-panel">
+        <div class="tf-panel-header">
+            <div class="flex items-center gap-3">
+                <span class="tf-icon-tile-brand">
+                    <flux:icon name="bolt" variant="micro" class="size-5" />
+                </span>
+                <div>
+                    <flux:heading size="sm" level="2">{{ __('Quick actions') }}</flux:heading>
+                    <flux:text class="text-sm">{{ __('The things you can do right now, based on your role and permissions.') }}</flux:text>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            @can('create', \App\Models\Task::class)
+                <a href="{{ route('tasks.create') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-brand size-9"><flux:icon name="plus" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('New task') }}</span>
+                </a>
+            @endcan
+
+            @can('create', \App\Models\Project::class)
+                <a href="{{ route('projects.create') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-brand size-9"><flux:icon name="folder-plus" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('New project') }}</span>
+                </a>
+            @endcan
+
+            @can('create', \App\Models\Board::class)
+                <a href="{{ route('boards.create') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-brand size-9"><flux:icon name="view-columns" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('New board') }}</span>
+                </a>
+            @endcan
+
+            <a href="{{ route('my-tasks.index') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                <span class="tf-icon-tile-mint size-9"><flux:icon name="clipboard-document-list" variant="micro" class="size-4" /></span>
+                <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('My tasks') }}</span>
+            </a>
+
+            @can('manage-users')
+                <a href="{{ route('users.index') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-brand size-9"><flux:icon name="users" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('Manage users') }}</span>
+                </a>
+            @endcan
+
+            @can('view-reports')
+                <a href="{{ route('reports.index') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-mint size-9"><flux:icon name="chart-bar" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('View reports') }}</span>
+                </a>
+            @endcan
+
+            @can('manage-learning')
+                <a href="{{ route('learning.settings') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-amber size-9"><flux:icon name="academic-cap" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('Learning settings') }}</span>
+                </a>
+            @endcan
+
+            @if ($knowledgeBaseEnabled || $user->can('manage-learning'))
+                <a href="{{ route('help.index') }}" wire:navigate class="group flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3 transition hover:border-brand-200 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30 dark:hover:bg-white/[0.05]">
+                    <span class="tf-icon-tile-amber size-9"><flux:icon name="question-mark-circle" variant="micro" class="size-4" /></span>
+                    <span class="text-sm font-semibold text-zinc-900 group-hover:text-brand-700 dark:text-white dark:group-hover:text-brand-300">{{ __('Help Centre') }}</span>
+                </a>
+            @endif
+        </div>
+    </section>
 
     <section id="task-pipeline" class="tf-panel">
         <div class="tf-panel-header">

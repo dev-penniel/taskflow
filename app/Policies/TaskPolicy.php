@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Enums\Permission;
 use App\Models\Task;
 use App\Models\User;
 
@@ -12,7 +13,9 @@ class TaskPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->isAdmin();
+        return $user->isAdmin()
+            || $user->accessibleBusinesses()->exists()
+            || $user->hasPermission(Permission::CreateTasks);
     }
 
     /**
@@ -20,7 +23,7 @@ class TaskPolicy
      */
     public function view(User $user, Task $task): bool
     {
-        return $user->isAdmin() || $task->assigned_user_id === $user->id;
+        return $task->isVisibleTo($user);
     }
 
     /**
@@ -28,7 +31,19 @@ class TaskPolicy
      */
     public function create(User $user): bool
     {
-        return $user->isAdmin();
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        if ($user->hasPermission(Permission::CreateTasks) && $user->accessibleBusinesses()->exists()) {
+            return true;
+        }
+
+        return $user->accessibleBusinesses()
+            ->whereHas('members', fn ($query) => $query
+                ->whereKey($user->id)
+                ->whereIn('business_user.role', ['business_admin', 'project_manager', 'member']))
+            ->exists();
     }
 
     /**
@@ -36,7 +51,8 @@ class TaskPolicy
      */
     public function update(User $user, Task $task): bool
     {
-        return $user->isAdmin();
+        return $task->isManageableBy($user)
+            || ($user->hasPermission(Permission::ManageTasks) && $task->isVisibleTo($user));
     }
 
     /**
@@ -44,7 +60,7 @@ class TaskPolicy
      */
     public function delete(User $user, Task $task): bool
     {
-        return $user->isAdmin();
+        return $this->update($user, $task);
     }
 
     /**
@@ -52,6 +68,25 @@ class TaskPolicy
      */
     public function updateStatus(User $user, Task $task): bool
     {
-        return $user->isAdmin() || $task->assigned_user_id === $user->id;
+        return $task->isStatusUpdatableBy($user)
+            || ($user->hasPermission(Permission::ManageTasks) && $task->isVisibleTo($user));
+    }
+
+    /**
+     * Determine whether the user can comment on the task.
+     */
+    public function comment(User $user, Task $task): bool
+    {
+        return $task->canContribute($user)
+            || ($user->hasPermission(Permission::Comment) && $task->isVisibleTo($user));
+    }
+
+    /**
+     * Determine whether the user can upload files to the task.
+     */
+    public function upload(User $user, Task $task): bool
+    {
+        return $task->canContribute($user)
+            || ($user->hasPermission(Permission::UploadAttachments) && $task->isVisibleTo($user));
     }
 }

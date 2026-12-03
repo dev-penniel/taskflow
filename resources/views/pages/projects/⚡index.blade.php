@@ -3,6 +3,7 @@
 use App\Enums\ProjectStatus;
 use App\Enums\TaskStatus;
 use App\Models\Project;
+use App\Support\BusinessContext;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
@@ -34,13 +35,15 @@ new #[Title('Projects')] class extends Component
     public function projects()
     {
         return Project::query()
-            ->with('owner')
+            ->visibleTo(auth()->user())
+            ->with(['owner', 'business'])
             ->withCount([
                 'tasks',
                 'tasks as completed_tasks_count' => fn ($query) => $query->where('status', TaskStatus::Completed->value),
             ])
             ->when($this->search !== '', fn ($query) => $query->where('name', 'like', '%'.$this->search.'%'))
             ->when($this->status !== '', fn ($query) => $query->where('status', $this->status))
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->latest()
             ->paginate(10);
     }
@@ -65,13 +68,16 @@ new #[Title('Projects')] class extends Component
 <div class="space-y-6">
     <x-page-header :title="__('Projects')" :description="__('Plan, track and monitor the projects in your organization.')">
         <x-slot:actions>
-            <flux:button :href="route('projects.create')" variant="primary" icon="plus" wire:navigate>
-                {{ __('New Project') }}
-            </flux:button>
+            @can('create', Project::class)
+                <flux:button :href="route('projects.create')" variant="primary" icon="plus" wire:navigate>
+                    {{ __('New Project') }}
+                </flux:button>
+            @endcan
+            <x-help-link help-key="projects" />
         </x-slot:actions>
     </x-page-header>
 
-    <div class="tf-filter-bar">
+    <div class="tf-filter-bar" data-tutorial="projects-filters">
         <flux:input
             wire:model.live.debounce.300ms="search"
             icon="magnifying-glass"
@@ -98,7 +104,7 @@ new #[Title('Projects')] class extends Component
         </span>
     </div>
 
-    <div class="tf-panel">
+    <div class="tf-panel" data-tutorial="projects-list">
         <div class="tf-panel-header">
             <div>
                 <p class="tf-eyebrow">{{ __('Portfolio') }}</p>
@@ -121,11 +127,13 @@ new #[Title('Projects')] class extends Component
                         : __('Create your first project to start organizing tasks.')"
                 >
                     @if ($search === '' && $status === '')
-                        <x-slot:action>
-                            <flux:button :href="route('projects.create')" variant="primary" size="sm" icon="plus" wire:navigate>
-                                {{ __('Create Project') }}
-                            </flux:button>
-                        </x-slot:action>
+                        @can('create', Project::class)
+                            <x-slot:action>
+                                <flux:button :href="route('projects.create')" variant="primary" size="sm" icon="plus" wire:navigate>
+                                    {{ __('Create Project') }}
+                                </flux:button>
+                            </x-slot:action>
+                        @endcan
                     @endif
                 </x-empty-state>
             </div>
@@ -135,6 +143,7 @@ new #[Title('Projects')] class extends Component
                     <thead>
                         <tr>
                             <th scope="col">{{ __('Project') }}</th>
+                            <th scope="col">{{ __('Business') }}</th>
                             <th scope="col">{{ __('Owner') }}</th>
                             <th scope="col">{{ __('Status') }}</th>
                             <th scope="col">{{ __('Timeline') }}</th>
@@ -160,6 +169,12 @@ new #[Title('Projects')] class extends Component
                                             </flux:text>
                                         </div>
                                     </div>
+                                </td>
+                                <td>
+                                    <span class="inline-flex items-center gap-2 text-zinc-600 dark:text-zinc-300">
+                                        <flux:icon name="building-office" variant="micro" class="size-4 text-zinc-400" />
+                                        {{ $project->business?->name ?? __('Unassigned') }}
+                                    </span>
                                 </td>
                                 <td>
                                     <span class="inline-flex items-center gap-2 text-zinc-600 dark:text-zinc-300">
@@ -191,9 +206,17 @@ new #[Title('Projects')] class extends Component
                                     </div>
                                 </td>
                                 <td class="text-end">
-                                    <flux:button :href="route('projects.edit', $project)" variant="ghost" size="sm" icon="pencil" wire:navigate>
-                                        {{ __('Edit') }}
-                                    </flux:button>
+                                    <div class="flex items-center justify-end gap-1">
+                                        <flux:button :href="route('projects.show', $project)" variant="ghost" size="sm" icon="eye" wire:navigate>
+                                            {{ __('View') }}
+                                        </flux:button>
+
+                                        @can('update', $project)
+                                            <flux:button :href="route('projects.edit', $project)" variant="ghost" size="sm" icon="pencil" wire:navigate>
+                                                {{ __('Edit') }}
+                                            </flux:button>
+                                        @endcan
+                                    </div>
                                 </td>
                             </tr>
                         @endforeach

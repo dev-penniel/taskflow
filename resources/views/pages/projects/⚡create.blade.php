@@ -1,9 +1,15 @@
 <?php
 
+use App\Enums\BusinessRole;
+use App\Enums\MemberRole;
 use App\Enums\ProjectStatus;
+use App\Models\Business;
 use App\Models\Project;
 use App\Models\User;
+use App\Services\NotificationDispatcher;
+use App\Support\BusinessContext;
 use Flux\Flux;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
@@ -12,6 +18,8 @@ use Livewire\Component;
 
 new #[Title('Create Project')] class extends Component
 {
+    public string $business_id = '';
+
     public string $name = '';
 
     public string $description = '';
@@ -28,8 +36,26 @@ new #[Title('Create Project')] class extends Component
     {
         Gate::authorize('create', Project::class);
 
+        $this->business_id = (string) (app(BusinessContext::class)->id() ?? '');
         $this->start_date = now()->toDateString();
         $this->due_date = now()->addMonth()->toDateString();
+    }
+
+    /**
+     * Get the businesses in which the user can create projects.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, Business>
+     */
+    #[Computed]
+    public function businesses()
+    {
+        return Business::query()
+            ->accessibleBy(auth()->user())
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get()
+            ->filter(fn (Business $business) => $business->canCreateProjects(auth()->user()))
+            ->values();
     }
 
     /**
@@ -40,30 +66,122 @@ new #[Title('Create Project')] class extends Component
     #[Computed]
     public function owners()
     {
+        if (auth()->user()->isAdmin()) {
+            return User::query()
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get();
+        }
+
+        if ($this->business_id === '') {
+            return User::query()->whereRaw('1 = 0')->get();
+        }
+
         return User::query()
             ->where('is_active', true)
+            ->whereHas('businesses', fn ($query) => $query
+                ->where('businesses.id', $this->business_id)
+                ->where('business_user.is_active', true))
             ->orderBy('name')
             ->get();
+    }
+
+    public function updatedBusinessId(): void
+    {
+        unset($this->owners);
     }
 
     public function save(): void
     {
         Gate::authorize('create', Project::class);
 
+        $business = $this->resolveBusiness();
+
+        abort_unless($business->canCreateProjects(auth()->user()), 403);
+
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:2000'],
-            'owner_id' => ['required', 'integer', Rule::exists('users', 'id')->where('is_active', true)],
+            'owner_id' => ['required', 'integer', Rule::in($this->owners->pluck('id')->all())],
             'start_date' => ['required', 'date'],
             'due_date' => ['required', 'date', 'after_or_equal:start_date'],
             'status' => ['required', Rule::enum(ProjectStatus::class)],
         ]);
 
-        $project = Project::create($validated);
+        $project = DB::transaction(function () use ($validated, $business): Project {
+            $project = Project::create([
+                ...$validated,
+                'business_id' => $business->id,
+            ]);
+
+            $business->members()->syncWithoutDetaching([
+                $project->owner_id => [
+                    'role' => BusinessRole::Member->value,
+                    'is_active' => true,
+                ],
+            ]);
+
+            $project->members()->syncWithoutDetaching([
+                $project->owner_id => ['role' => MemberRole::Manager->value],
+            ]);
+
+            return $project;
+        });
+
+        if ($project->owner_id !== auth()->id()) {
+            app(NotificationDispatcher::class)->projectMemberAdded($project, auth()->user(), $project->owner);
+        }
 
         Flux::toast(variant: 'success', text: __('Project ":name" created.', ['name' => $project->name]));
 
-        $this->redirectRoute('projects.index', navigate: true);
+        $this->redirectRoute('projects.show', $project, navigate: true);
+    }
+
+    /**
+     * Resolve the selected business, creating a default workspace for administrators.
+     */
+    protected function resolveBusiness(): Business
+    {
+        if ($this->business_id !== '') {
+            $business = Business::query()
+                ->accessibleBy(auth()->user())
+                ->whereKey($this->business_id)
+                ->first();
+
+            abort_if($business === null, 403);
+
+            return $business;
+        }
+
+        $business = Business::query()
+            ->accessibleBy(auth()->user())
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->first();
+
+        if ($business !== null) {
+            $this->business_id = (string) $business->id;
+
+            return $business;
+        }
+
+        abort_unless(auth()->user()->isAdmin(), 403);
+
+        $business = Business::create([
+            'name' => 'TaskFlow Workspace',
+            'description' => 'Default workspace for your projects.',
+            'status' => 'active',
+            'created_by' => auth()->id(),
+        ]);
+
+        $business->members()->attach(auth()->id(), [
+            'role' => BusinessRole::BusinessAdmin->value,
+            'is_active' => true,
+        ]);
+
+        $this->business_id = (string) $business->id;
+
+        return $business;
     }
 }; ?>
 
@@ -76,7 +194,7 @@ new #[Title('Create Project')] class extends Component
         </x-slot:actions>
     </x-page-header>
 
-    <form wire:submit="save" class="tf-form-card">
+    <form wire:submit="save" class="tf-form-card" data-tutorial="project-form">
         <div class="flex items-center gap-3">
             <span class="tf-icon-tile-brand">
                 <flux:icon name="folder" variant="micro" class="size-5" />
@@ -86,6 +204,14 @@ new #[Title('Create Project')] class extends Component
                 <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{{ __('Give the project a name, an owner and a timeline.') }}</p>
             </div>
         </div>
+
+        @if ($this->businesses->isNotEmpty())
+            <flux:select wire:model="business_id" :label="__('Business')" required>
+                @foreach ($this->businesses as $business)
+                    <flux:select.option :value="$business->id">{{ $business->name }}</flux:select.option>
+                @endforeach
+            </flux:select>
+        @endif
 
         <flux:input wire:model="name" :label="__('Project Name')" type="text" required autofocus />
 

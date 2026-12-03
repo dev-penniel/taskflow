@@ -3,6 +3,7 @@
 use App\Enums\TaskStatus;
 use App\Models\Project;
 use App\Models\Task;
+use App\Support\BusinessContext;
 use Flux\Flux;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -34,6 +35,7 @@ new #[Title('My Tasks')] class extends Component
         $tasks = Task::query()
             ->assignedTo(Auth::user())
             ->with('project')
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->when($this->search !== '', fn ($query) => $query->where('title', 'like', '%'.$this->search.'%'))
             ->when($this->project !== '', fn ($query) => $query->where('project_id', $this->project))
             ->when($this->overdue, fn ($query) => $query->overdue())
@@ -59,6 +61,7 @@ new #[Title('My Tasks')] class extends Component
     {
         return Project::query()
             ->whereHas('tasks', fn ($query) => $query->assignedTo(Auth::user()))
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->orderBy('name')
             ->get();
     }
@@ -71,7 +74,9 @@ new #[Title('My Tasks')] class extends Component
     #[Computed]
     public function stats(): array
     {
-        $tasks = Task::assignedTo(Auth::user());
+        $tasks = Task::query()
+            ->assignedTo(Auth::user())
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId));
 
         return [
             'pending' => (clone $tasks)->where('status', TaskStatus::Pending)->count(),

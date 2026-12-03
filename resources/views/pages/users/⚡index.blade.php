@@ -75,9 +75,12 @@ new #[Title('Users')] class extends Component
 <div class="space-y-6">
     <x-page-header :title="__('Users')" :description="__('Manage the people who can access TaskFlow.')">
         <x-slot:actions>
-            <flux:button :href="route('users.create')" variant="primary" icon="plus" wire:navigate>
-                {{ __('New User') }}
-            </flux:button>
+            @can('create', \App\Models\User::class)
+                <flux:button :href="route('users.create')" variant="primary" icon="plus" wire:navigate>
+                    {{ __('New User') }}
+                </flux:button>
+            @endcan
+            <x-help-link help-key="users" />
         </x-slot:actions>
     </x-page-header>
 
@@ -114,7 +117,7 @@ new #[Title('Users')] class extends Component
         </span>
     </div>
 
-    <div class="tf-panel">
+    <div class="tf-panel" data-tutorial="users-table">
         <div class="tf-panel-header">
             <div>
                 <p class="tf-eyebrow">{{ __('Directory') }}</p>
@@ -198,9 +201,11 @@ new #[Title('Users')] class extends Component
                                     </span>
                                 </td>
                                 <td class="text-end">
-                                    <flux:button :href="route('users.edit', $user)" variant="ghost" size="sm" icon="pencil" wire:navigate>
-                                        {{ __('Edit') }}
-                                    </flux:button>
+                                    @can('update', $user)
+                                        <flux:button :href="route('users.edit', $user)" variant="ghost" size="sm" icon="pencil" wire:navigate>
+                                            {{ __('Edit') }}
+                                        </flux:button>
+                                    @endcan
                                 </td>
                             </tr>
                         @endforeach

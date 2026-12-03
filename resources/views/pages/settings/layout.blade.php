@@ -5,6 +5,8 @@
                 <flux:navlist.item icon="user" :href="route('profile.edit')" :current="request()->routeIs('profile.*')" wire:navigate>{{ __('Profile') }}</flux:navlist.item>
                 <flux:navlist.item icon="shield-check" :href="route('security.edit')" :current="request()->routeIs('security.*')" wire:navigate>{{ __('Security') }}</flux:navlist.item>
                 <flux:navlist.item icon="paint-brush" :href="route('appearance.edit')" :current="request()->routeIs('appearance.*')" wire:navigate>{{ __('Appearance') }}</flux:navlist.item>
+                <flux:navlist.item icon="bell" :href="route('notifications.edit')" :current="request()->routeIs('notifications.edit')" wire:navigate>{{ __('Notifications') }}</flux:navlist.item>
+                <flux:navlist.item icon="play-circle" :href="route('tutorials.edit')" :current="request()->routeIs('tutorials.edit')" wire:navigate>{{ __('Tutorials') }}</flux:navlist.item>
             </flux:navlist>
         </div>
 

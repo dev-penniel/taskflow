@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\Permission;
 use App\Enums\UserRole;
 use App\Models\Project;
 use App\Models\User;
@@ -116,4 +117,109 @@ test('regular users cannot edit other users', function () {
     $this->actingAs($user)
         ->get(route('users.edit', $other))
         ->assertForbidden();
+});
+
+test('user managers cannot modify administrator accounts', function () {
+    $manager = User::factory()->create(['permissions' => [Permission::ManageUsers->value]]);
+    $admin = User::factory()->admin()->create();
+
+    $this->actingAs($manager);
+
+    $this->get(route('users.edit', $admin))->assertForbidden();
+
+    Livewire::test('pages::users.index')
+        ->assertDontSee(route('users.edit', $admin));
+
+    expect(Gate::forUser($manager)->allows('delete', $admin))->toBeFalse();
+});
+
+test('user managers cannot grant the administrator role', function () {
+    $manager = User::factory()->create(['permissions' => [Permission::ManageUsers->value]]);
+    $user = User::factory()->create();
+
+    $this->actingAs($manager);
+
+    Livewire::test('pages::users.edit', ['user' => $user])
+        ->set('role', UserRole::Admin->value)
+        ->call('save')
+        ->assertHasErrors('role');
+
+    expect($user->fresh()->role)->toBe(UserRole::User);
+
+    Livewire::test('pages::users.create')
+        ->set('name', 'Escalated User')
+        ->set('email', 'escalated@example.com')
+        ->set('password', 'Password123!')
+        ->set('password_confirmation', 'Password123!')
+        ->set('role', UserRole::Admin->value)
+        ->set('is_active', true)
+        ->call('save')
+        ->assertHasErrors('role');
+
+    expect(User::where('email', 'escalated@example.com')->exists())->toBeFalse();
+});
+
+test('user managers cannot grant granular permissions', function () {
+    $manager = User::factory()->create(['permissions' => [Permission::ManageUsers->value]]);
+    $user = User::factory()->create(['permissions' => [Permission::ViewReports->value]]);
+
+    $this->actingAs($manager);
+
+    expect(Gate::forUser($manager)->allows('assignPermissions', User::class))->toBeFalse();
+
+    Livewire::test('pages::users.create')
+        ->set('name', 'Delegated User')
+        ->set('email', 'delegated@example.com')
+        ->set('password', 'Password123!')
+        ->set('password_confirmation', 'Password123!')
+        ->set('role', UserRole::User->value)
+        ->set('is_active', true)
+        ->set('permissions', [Permission::ManageBusinesses->value])
+        ->call('save')
+        ->assertHasNoErrors();
+
+    $created = User::where('email', 'delegated@example.com')->firstOrFail();
+
+    expect($created->grantedPermissions())->toBe([]);
+
+    Livewire::test('pages::users.edit', ['user' => $user])
+        ->set('permissions', [Permission::ManageBusinesses->value])
+        ->call('save')
+        ->assertHasNoErrors();
+
+    expect($user->fresh()->grantedPermissions())->toBe([Permission::ViewReports->value]);
+});
+
+test('administrators can grant granular permissions', function () {
+    $admin = User::factory()->admin()->create();
+    $user = User::factory()->create();
+
+    $this->actingAs($admin);
+
+    expect(Gate::forUser($admin)->allows('assignPermissions', User::class))->toBeTrue();
+
+    Livewire::test('pages::users.edit', ['user' => $user])
+        ->set('permissions', [Permission::ManageLearning->value, Permission::ViewReports->value])
+        ->call('save')
+        ->assertHasNoErrors();
+
+    expect($user->fresh()->grantedPermissions())
+        ->toBe([Permission::ManageLearning->value, Permission::ViewReports->value]);
+});
+
+test('granular permission controls are only shown to administrators', function () {
+    $manager = User::factory()->create(['permissions' => [Permission::ManageUsers->value]]);
+    $user = User::factory()->create(['permissions' => [Permission::ViewReports->value]]);
+
+    $this->actingAs($manager);
+
+    Livewire::test('pages::users.edit', ['user' => $user])
+        ->assertDontSeeHtml('wire:model="permissions"')
+        ->assertSee('Only administrators can change granular permissions.')
+        ->assertSee('View reports');
+
+    $this->actingAs(User::factory()->admin()->create());
+
+    Livewire::test('pages::users.edit', ['user' => $user])
+        ->assertSeeHtml('wire:model="permissions"');
 });

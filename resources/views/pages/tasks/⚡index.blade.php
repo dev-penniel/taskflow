@@ -4,6 +4,7 @@ use App\Enums\TaskStatus;
 use App\Models\Project;
 use App\Models\Task;
 use App\Models\User;
+use App\Support\BusinessContext;
 use Flux\Flux;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
@@ -40,7 +41,9 @@ new #[Title('Tasks')] class extends Component
     public function tasksByStatus(): array
     {
         $tasks = Task::query()
+            ->visibleTo(auth()->user())
             ->with(['project', 'assignedUser'])
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
             ->when($this->search !== '', fn ($query) => $query->where('title', 'like', '%'.$this->search.'%'))
             ->when($this->project !== '', fn ($query) => $query->where('project_id', $this->project))
             ->when($this->assignee !== '', fn ($query) => $query->where('assigned_user_id', $this->assignee))
@@ -65,7 +68,11 @@ new #[Title('Tasks')] class extends Component
     #[Computed]
     public function projects()
     {
-        return Project::query()->orderBy('name')->get();
+        return Project::query()
+            ->visibleTo(auth()->user())
+            ->when(app(BusinessContext::class)->id(), fn ($query, $businessId) => $query->where('business_id', $businessId))
+            ->orderBy('name')
+            ->get();
     }
 
     /**
@@ -76,7 +83,14 @@ new #[Title('Tasks')] class extends Component
     #[Computed]
     public function users()
     {
-        return User::query()->orderBy('name')->get();
+        $businessId = app(BusinessContext::class)->id();
+
+        return User::query()
+            ->when($businessId, fn ($query) => $query->whereHas('businesses', fn ($members) => $members
+                ->where('businesses.id', $businessId)
+                ->where('business_user.is_active', true)))
+            ->orderBy('name')
+            ->get();
     }
 
     /**
@@ -86,7 +100,9 @@ new #[Title('Tasks')] class extends Component
     {
         Gate::authorize('viewAny', Task::class);
 
-        $task = Task::query()->findOrFail($taskId);
+        $task = Task::query()
+            ->visibleTo(auth()->user())
+            ->findOrFail($taskId);
 
         Gate::authorize('updateStatus', $task);
 
@@ -119,15 +135,23 @@ new #[Title('Tasks')] class extends Component
 }; ?>
 
 <div class="space-y-6">
-    <x-page-header :title="__('Tasks')" :description="__('Drag cards between columns to update their status, or use the card menu.')">
+    <x-page-header
+        :title="__('Tasks')"
+        :description="auth()->user()->can('create', Task::class)
+            ? __('Drag cards between columns to update their status, or use the card menu.')
+            : __('Review every task you have access to across your projects and boards.')"
+    >
         <x-slot:actions>
-            <flux:button :href="route('tasks.create')" variant="primary" icon="plus" wire:navigate>
-                {{ __('New Task') }}
-            </flux:button>
+            @can('create', Task::class)
+                <flux:button :href="route('tasks.create')" variant="primary" icon="plus" wire:navigate>
+                    {{ __('New Task') }}
+                </flux:button>
+            @endcan
+            <x-help-link help-key="tasks" />
         </x-slot:actions>
     </x-page-header>
 
-    <div class="tf-filter-bar">
+    <div class="tf-filter-bar" data-tutorial="tasks-filters">
         <flux:input
             wire:model.live.debounce.300ms="search"
             icon="magnifying-glass"
@@ -163,5 +187,7 @@ new #[Title('Tasks')] class extends Component
         </span>
     </div>
 
-    <x-task-board :tasks-by-status="$this->tasksByStatus" />
+    <div data-tutorial="task-board">
+        <x-task-board :tasks-by-status="$this->tasksByStatus" />
+    </div>
 </div>

@@ -1,5 +1,8 @@
 <?php
 
+use App\Enums\BusinessRole;
+use App\Enums\MemberRole;
+use App\Enums\Permission;
 use App\Enums\TaskStatus;
 use App\Models\Project;
 use App\Models\Task;
@@ -34,6 +37,46 @@ test('regular users cannot create tasks', function () {
     $user = User::factory()->create();
 
     $this->actingAs($user)->get(route('tasks.create'))->assertForbidden();
+});
+
+test('task forms reject projects the user cannot see', function () {
+    $user = User::factory()->create(['permissions' => [
+        Permission::CreateTasks->value,
+        Permission::ManageTasks->value,
+    ]]);
+
+    $visibleProject = Project::factory()->create();
+    $visibleProject->business->members()->attach($user->id, [
+        'role' => BusinessRole::Member->value,
+        'is_active' => true,
+    ]);
+    $visibleProject->members()->attach($user->id, ['role' => MemberRole::Member->value]);
+
+    $hiddenProject = Project::factory()->create();
+
+    $task = Task::factory()->create([
+        'project_id' => $visibleProject->id,
+        'assigned_user_id' => $user->id,
+    ]);
+
+    $this->actingAs($user);
+
+    Livewire::test('pages::tasks.create')
+        ->set('title', 'Hidden project task')
+        ->set('project_id', (string) $hiddenProject->id)
+        ->set('assigned_user_id', (string) $user->id)
+        ->set('status', TaskStatus::Pending->value)
+        ->call('save')
+        ->assertHasErrors('project_id');
+
+    expect(Task::where('title', 'Hidden project task')->exists())->toBeFalse();
+
+    Livewire::test('pages::tasks.edit', ['task' => $task])
+        ->set('project_id', (string) $hiddenProject->id)
+        ->call('save')
+        ->assertHasErrors('project_id');
+
+    expect($task->fresh()->project_id)->toBe($visibleProject->id);
 });
 
 test('regular users only see tasks assigned to them', function () {

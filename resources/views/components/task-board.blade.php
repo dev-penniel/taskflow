@@ -7,6 +7,7 @@
     @foreach (\App\Enums\TaskStatus::cases() as $taskStatus)
         @php
             $columnTasks = $tasksByStatus[$taskStatus->value] ?? collect();
+            $canDrop = $columnTasks->contains(fn ($task) => auth()->user()->can('updateStatus', $task));
 
             $columnTone = match ($taskStatus) {
                 \App\Enums\TaskStatus::Pending => 'from-zinc-400/20',
@@ -21,15 +22,17 @@
             class="flex min-h-[28rem] flex-col overflow-hidden rounded-3xl border border-zinc-200/80 bg-zinc-100/60 transition dark:border-white/10 dark:bg-white/[0.03]"
             aria-label="{{ __(':status tasks', ['status' => $taskStatus->label()]) }}"
             x-data="{ over: false }"
-            @dragover.prevent="over = true"
-            @dragleave="over = false"
-            @drop.prevent="
-                over = false;
-                const taskId = Number($event.dataTransfer.getData('text/plain'));
-                if (! Number.isNaN(taskId) && taskId > 0) {
-                    $wire.moveTask(taskId, '{{ $taskStatus->value }}');
-                }
-            "
+            @if ($canDrop)
+                @dragover.prevent="over = true"
+                @dragleave="over = false"
+                @drop.prevent="
+                    over = false;
+                    const taskId = Number($event.dataTransfer.getData('text/plain'));
+                    if (! Number.isNaN(taskId) && taskId > 0) {
+                        $wire.moveTask(taskId, '{{ $taskStatus->value }}');
+                    }
+                "
+            @endif
             :class="over ? 'border-brand-400 ring-2 ring-brand-300/60 dark:border-brand-500 dark:ring-brand-500/30' : ''"
         >
             <header class="relative border-b border-zinc-200/70 bg-white/70 px-4 py-3.5 backdrop-blur-sm dark:border-white/10 dark:bg-zinc-900/50">
@@ -46,24 +49,34 @@
 
             <div class="flex flex-1 flex-col gap-3 p-3">
                 @forelse ($columnTasks as $task)
+                    @php($canMove = auth()->user()->can('updateStatus', $task))
+
                     <article
                         wire:key="kanban-task-{{ $task->id }}"
-                        draggable="true"
-                        @dragstart="
-                            dragging = {{ $task->id }};
-                            $event.dataTransfer.effectAllowed = 'move';
-                            $event.dataTransfer.setData('text/plain', '{{ $task->id }}');
-                        "
-                        @dragend="dragging = null"
+                        draggable="{{ $canMove ? 'true' : 'false' }}"
+                        @if ($canMove)
+                            @dragstart="
+                                dragging = {{ $task->id }};
+                                $event.dataTransfer.effectAllowed = 'move';
+                                $event.dataTransfer.setData('text/plain', '{{ $task->id }}');
+                            "
+                            @dragend="dragging = null"
+                        @endif
                         :class="dragging === {{ $task->id }} ? 'opacity-50 ring-2 ring-brand-400' : ''"
-                        class="group cursor-grab rounded-2xl border border-zinc-200/80 bg-white p-3.5 shadow-xs transition duration-200 hover:-translate-y-0.5 hover:border-brand-200 hover:shadow-md active:cursor-grabbing dark:border-white/10 dark:bg-zinc-900 dark:hover:border-brand-500/30"
+                        class="group relative rounded-2xl border p-3.5 shadow-xs transition duration-200 {{ $canMove ? 'cursor-grab hover:-translate-y-0.5 hover:shadow-md active:cursor-grabbing' : '' }} {{ $task->priority->cardClasses() }}"
                     >
+                        <span class="absolute inset-y-3 start-0 w-1 rounded-full {{ $task->priority->accentClass() }}" aria-hidden="true"></span>
+
                         <div class="flex items-start justify-between gap-2">
                             <div class="min-w-0">
-                                <p class="flex items-center gap-1.5 truncate text-[10px] font-semibold tracking-[0.14em] text-zinc-400 uppercase dark:text-zinc-500">
-                                    <span class="size-1.5 shrink-0 rounded-full bg-brand-400"></span>
-                                    {{ $task->project->name }}
-                                </p>
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <p class="flex items-center gap-1.5 truncate text-[10px] font-semibold tracking-[0.14em] text-zinc-400 uppercase dark:text-zinc-500">
+                                        <span class="size-1.5 shrink-0 rounded-full bg-brand-400"></span>
+                                        {{ $task->project->name }}
+                                    </p>
+
+                                    <x-priority-badge :priority="$task->priority" />
+                                </div>
 
                                 <a
                                     href="{{ route('tasks.show', $task) }}"
@@ -74,31 +87,33 @@
                                 </a>
                             </div>
 
-                            <flux:dropdown position="bottom" align="end">
-                                <flux:button
-                                    variant="ghost"
-                                    size="sm"
-                                    icon="ellipsis-horizontal"
-                                    :tooltip="__('Move task')"
-                                    class="shrink-0 opacity-60 transition group-hover:opacity-100"
-                                />
+                            @can('updateStatus', $task)
+                                <flux:dropdown position="bottom" align="end">
+                                    <flux:button
+                                        variant="ghost"
+                                        size="sm"
+                                        icon="ellipsis-horizontal"
+                                        :tooltip="__('Move task')"
+                                        class="shrink-0 opacity-60 transition group-hover:opacity-100"
+                                    />
 
-                                <flux:menu>
-                                    <flux:menu.heading>{{ __('Move to') }}</flux:menu.heading>
+                                    <flux:menu>
+                                        <flux:menu.heading>{{ __('Move to') }}</flux:menu.heading>
 
-                                    @foreach (\App\Enums\TaskStatus::cases() as $moveStatus)
-                                        @if ($moveStatus !== $task->status)
-                                            <flux:menu.item
-                                                wire:click="moveTask({{ $task->id }}, '{{ $moveStatus->value }}')"
-                                                icon="arrow-right"
-                                                class="cursor-pointer"
-                                            >
-                                                {{ $moveStatus->label() }}
-                                            </flux:menu.item>
-                                        @endif
-                                    @endforeach
-                                </flux:menu>
-                            </flux:dropdown>
+                                        @foreach (\App\Enums\TaskStatus::cases() as $moveStatus)
+                                            @if ($moveStatus !== $task->status)
+                                                <flux:menu.item
+                                                    wire:click="moveTask({{ $task->id }}, '{{ $moveStatus->value }}')"
+                                                    icon="arrow-right"
+                                                    class="cursor-pointer"
+                                                >
+                                                    {{ $moveStatus->label() }}
+                                                </flux:menu.item>
+                                            @endif
+                                        @endforeach
+                                    </flux:menu>
+                                </flux:dropdown>
+                            @endcan
                         </div>
 
                         @if ($task->description)
@@ -147,7 +162,7 @@
                             <flux:icon name="rectangle-stack" variant="outline" class="size-5" />
                         </span>
                         <p class="mt-3 text-sm font-semibold text-zinc-600 dark:text-zinc-300">{{ __('No tasks') }}</p>
-                        <p class="mt-1 text-xs text-zinc-400 dark:text-zinc-500">{{ __('Drop a task here to move it.') }}</p>
+                        <p class="mt-1 text-xs text-zinc-400 dark:text-zinc-500">{{ __('Tasks added to this status will appear here.') }}</p>
                     </div>
                 @endforelse
             </div>

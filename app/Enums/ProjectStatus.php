@@ -28,4 +28,9 @@ enum ProjectStatus: string
             self::OnHold => 'amber',
         };
     }
+
+    public function isCompleted(): bool
+    {
+        return $this === self::Completed;
+    }
 }
