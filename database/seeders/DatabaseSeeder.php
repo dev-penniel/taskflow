@@ -33,16 +33,16 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        $admin = User::updateOrCreate(
-            ['email' => 'admin@taskflow.test'],
-            [
-                'name' => 'Alex Morgan',
-                'password' => 'password',
-                'role' => 'admin',
-                'is_active' => true,
-                'email_verified_at' => now(),
-            ],
-        );
+        // $admin = User::updateOrCreate(
+        //     ['email' => 'admin@taskflow.test'],
+        //     [
+        //         'name' => 'Alex Morgan',
+        //         'password' => 'password',
+        //         'role' => 'admin',
+        //         'is_active' => true,
+        //         'email_verified_at' => now(),
+        //     ],
+        // );
 
         $admin = User::updateOrCreate(
             ['email' => 'webmastercapetown@gmail.com'],
