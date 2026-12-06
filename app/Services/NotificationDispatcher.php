@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Notifications\TaskFlowMailNotification;
 use App\Notifications\TaskFlowNotification;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
@@ -41,14 +42,34 @@ class NotificationDispatcher
             'sent_at' => now()->toIso8601String(),
         ]);
 
-        Notification::sendNow($users, new TaskFlowNotification($data));
+        try {
+            Notification::sendNow($users, new TaskFlowNotification($data));
+        } catch (\Throwable $exception) {
+            Log::warning('TaskFlow database notification dispatch failed.', [
+                'category' => $category->value,
+                'recipient_ids' => $users->pluck('id')->all(),
+                'error' => $exception->getMessage(),
+            ]);
+
+            report($exception);
+        }
 
         $emailRecipients = $sendEmail
             ? $users->filter(fn (User $user) => $user->wantsEmailNotification($category))
             : collect();
 
         if ($emailRecipients->isNotEmpty()) {
-            Notification::send($emailRecipients, new TaskFlowMailNotification($data));
+            try {
+                Notification::send($emailRecipients, new TaskFlowMailNotification($data));
+            } catch (\Throwable $exception) {
+                Log::warning('TaskFlow email notification dispatch failed.', [
+                    'category' => $category->value,
+                    'recipient_ids' => $emailRecipients->pluck('id')->all(),
+                    'error' => $exception->getMessage(),
+                ]);
+
+                report($exception);
+            }
         }
 
         return $users->count();

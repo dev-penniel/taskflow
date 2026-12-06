@@ -75,13 +75,7 @@ class Comment extends Model
      */
     public function canBeEditedBy(User $user): bool
     {
-        if ($user->isAdmin() || $this->user_id === $user->id) {
-            return true;
-        }
-
-        return $this->commentable instanceof Board || $this->commentable instanceof Task
-            ? $this->commentable->isManageableBy($user)
-            : false;
+        return $this->user_id === $user->id;
     }
 
     /**
@@ -89,6 +83,6 @@ class Comment extends Model
      */
     public function canBeDeletedBy(User $user): bool
     {
-        return $this->canBeEditedBy($user);
+        return $this->user_id === $user->id;
     }
 }

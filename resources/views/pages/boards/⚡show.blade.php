@@ -5,6 +5,7 @@ use App\Enums\TaskPriority;
 use App\Enums\TaskStatus;
 use App\Models\Board;
 use App\Models\BoardColumn;
+use App\Models\BoardNote;
 use App\Models\Task;
 use App\Models\User;
 use App\Services\ActivityLogger;
@@ -21,6 +22,8 @@ new #[Title('Board')] class extends Component
 {
     public Board $board;
 
+    public string $tab = 'board';
+
     public ?int $createColumnId = null;
 
     public string $newTitle = '';
@@ -33,6 +36,20 @@ new #[Title('Board')] class extends Component
 
     /** @var array<int, int|string> */
     public array $newAssigneeIds = [];
+
+    public string $noteTitle = '';
+
+    public string $noteBody = '';
+
+    public string $noteColor = 'amber';
+
+    public ?int $editingNoteId = null;
+
+    public string $editingNoteTitle = '';
+
+    public string $editingNoteBody = '';
+
+    public string $editingNoteColor = 'amber';
 
     public function mount(Board $board): void
     {
@@ -114,6 +131,21 @@ new #[Title('Board')] class extends Component
             'completed' => (clone $tasks)->where('status', TaskStatus::Completed)->count(),
             'overdue' => (clone $tasks)->overdue()->count(),
         ];
+    }
+
+    /**
+     * @return \Illuminate\Database\Eloquent\Collection<int, BoardNote>
+     */
+    #[Computed]
+    public function notes()
+    {
+        return $this->board->notes()->with('user')->get();
+    }
+
+    #[Computed]
+    public function canCreateNotes(): bool
+    {
+        return Gate::allows('comment', $this->board);
     }
 
     /**
@@ -293,8 +325,94 @@ new #[Title('Board')] class extends Component
 
         Flux::toast(variant: 'success', text: __('Board restored.'));
     }
-}; ?>
 
+    public function addNote(): void
+    {
+        Gate::authorize('comment', $this->board);
+
+        $validated = $this->validate([
+            'noteTitle' => ['nullable', 'string', 'max:120'],
+            'noteBody' => ['required', 'string', 'max:5000'],
+            'noteColor' => ['required', 'string', Rule::in(BoardNote::availableColors())],
+        ]);
+
+        $this->board->notes()->create([
+            'user_id' => auth()->id(),
+            'title' => $validated['noteTitle'] ?: null,
+            'body' => $validated['noteBody'],
+            'color' => $validated['noteColor'],
+        ]);
+
+        $this->reset('noteTitle', 'noteBody');
+        $this->noteColor = 'amber';
+        $this->tab = 'notes';
+        unset($this->notes);
+
+        Flux::toast(variant: 'success', text: __('Note added.'));
+    }
+
+    public function startEditingNote(int $noteId): void
+    {
+        $note = $this->board->notes()->findOrFail($noteId);
+
+        Gate::authorize('update', $note);
+
+        $this->editingNoteId = $note->id;
+        $this->editingNoteTitle = (string) $note->title;
+        $this->editingNoteBody = $note->body;
+        $this->editingNoteColor = $note->color;
+        $this->tab = 'notes';
+    }
+
+    public function updateNote(): void
+    {
+        if ($this->editingNoteId === null) {
+            return;
+        }
+
+        $note = $this->board->notes()->findOrFail($this->editingNoteId);
+
+        Gate::authorize('update', $note);
+
+        $validated = $this->validate([
+            'editingNoteTitle' => ['nullable', 'string', 'max:120'],
+            'editingNoteBody' => ['required', 'string', 'max:5000'],
+            'editingNoteColor' => ['required', 'string', Rule::in(BoardNote::availableColors())],
+        ]);
+
+        $note->update([
+            'title' => $validated['editingNoteTitle'] ?: null,
+            'body' => $validated['editingNoteBody'],
+            'color' => $validated['editingNoteColor'],
+        ]);
+
+        $this->reset('editingNoteId', 'editingNoteTitle', 'editingNoteBody');
+        $this->editingNoteColor = 'amber';
+        $this->tab = 'notes';
+        unset($this->notes);
+
+        Flux::toast(variant: 'success', text: __('Note updated.'));
+    }
+
+    public function cancelEditingNote(): void
+    {
+        $this->reset('editingNoteId', 'editingNoteTitle', 'editingNoteBody');
+        $this->editingNoteColor = 'amber';
+    }
+
+    public function deleteNote(int $noteId): void
+    {
+        $note = $this->board->notes()->findOrFail($noteId);
+
+        Gate::authorize('delete', $note);
+
+        $note->delete();
+        $this->tab = 'notes';
+        unset($this->notes);
+
+        Flux::toast(variant: 'success', text: __('Note deleted.'));
+    }
+}; ?>
 @php($progress = $this->stats['total'] > 0 ? (int) round(($this->stats['completed'] / $this->stats['total']) * 100) : 0)
 
 <div class="space-y-6">
@@ -397,13 +515,176 @@ new #[Title('Board')] class extends Component
 
     @php($canCreateTasks = $board->canContribute(auth()->user()) && auth()->user()->can('create', Task::class))
 
-    <x-board-kanban :columns="$this->columns" :board="$board" :can-contribute="$board->canContribute(auth()->user())" :can-create-tasks="$canCreateTasks" />
+    <div class="flex flex-wrap gap-2">
+        <button
+            type="button"
+            wire:click="$set('tab', 'board')"
+            @class([
+                'inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition',
+                'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' => $tab === 'board',
+                'bg-white text-zinc-600 ring-1 ring-zinc-200 hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-white/10 dark:hover:text-white' => $tab !== 'board',
+            ])
+        >
+            <flux:icon name="view-columns" variant="micro" class="size-4" />
+            {{ __('Board') }}
+        </button>
 
-    <livewire:pages::collaboration.feed
-        subject-type="board"
-        :subject-id="$board->id"
-        :key="'board-feed-'.$board->id"
-    />
+        <button
+            type="button"
+            wire:click="$set('tab', 'notes')"
+            @class([
+                'inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition',
+                'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' => $tab === 'notes',
+                'bg-white text-zinc-600 ring-1 ring-zinc-200 hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-300 dark:ring-white/10 dark:hover:text-white' => $tab !== 'notes',
+            ])
+        >
+            <flux:icon name="document-text" variant="micro" class="size-4" />
+            {{ __('Notes') }}
+            <span class="rounded-full bg-black/10 px-1.5 py-0.5 text-[10px] leading-none dark:bg-white/10">{{ $this->notes->count() }}</span>
+        </button>
+    </div>
+
+    @if ($tab === 'board')
+        <x-board-kanban :columns="$this->columns" :board="$board" :can-contribute="$board->canContribute(auth()->user())" :can-create-tasks="$canCreateTasks" />
+
+        <livewire:pages::collaboration.feed
+            subject-type="board"
+            :subject-id="$board->id"
+            :key="'board-feed-'.$board->id"
+        />
+    @else
+        <div class="grid gap-6 xl:grid-cols-[minmax(0,24rem)_1fr]">
+            <section class="tf-panel self-start">
+                <div class="tf-panel-header">
+                    <div>
+                        <flux:heading size="sm" level="2">{{ __('Add a sticky note') }}</flux:heading>
+                        <flux:text class="text-sm">{{ __('Keep ideas and reminders here. Notes are not tied to dates.') }}</flux:text>
+                    </div>
+                </div>
+
+                <div class="tf-panel-body">
+                    @if ($this->canCreateNotes)
+                        <form wire:submit="addNote" class="space-y-4">
+                            <flux:input wire:model="noteTitle" :label="__('Title (optional)')" :placeholder="__('Quick idea')" />
+
+                            <flux:textarea wire:model="noteBody" :label="__('Note')" rows="5" required :placeholder="__('Write a note for this board...')" />
+
+                            <div>
+                                <p class="tf-label mb-2">{{ __('Color') }}</p>
+                                <div class="flex flex-wrap gap-2">
+                                    @foreach (\App\Models\BoardNote::availableColors() as $color)
+                                        <label wire:key="note-color-{{ $color }}" class="cursor-pointer">
+                                            <input type="radio" wire:model="noteColor" value="{{ $color }}" class="peer sr-only">
+                                            <span @class([
+                                                'block size-7 rounded-full ring-2 ring-offset-2 ring-offset-white transition peer-checked:ring-zinc-900 dark:ring-offset-zinc-900 dark:peer-checked:ring-white',
+                                                'bg-amber-300' => $color === 'amber',
+                                                'bg-emerald-300' => $color === 'mint',
+                                                'bg-sky-300' => $color === 'sky',
+                                                'bg-rose-300' => $color === 'rose',
+                                                'bg-violet-300' => $color === 'violet',
+                                                'bg-zinc-300' => $color === 'zinc',
+                                                'ring-transparent' => $noteColor !== $color,
+                                            ])></span>
+                                            <span class="sr-only">{{ $color }}</span>
+                                        </label>
+                                    @endforeach
+                                </div>
+                                @error('noteColor') <p class="mt-1 text-sm text-red-600 dark:text-red-400">{{ $message }}</p> @enderror
+                            </div>
+
+                            <div class="flex justify-end">
+                                <flux:button type="submit" variant="primary" size="sm" icon="plus">{{ __('Add note') }}</flux:button>
+                            </div>
+                        </form>
+                    @else
+                        <flux:text>{{ __('You have read-only access to notes on this board.') }}</flux:text>
+                    @endif
+                </div>
+            </section>
+
+            <section class="space-y-4">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <flux:heading size="sm" level="2">{{ __('Sticky notes') }}</flux:heading>
+                        <flux:text class="text-sm">{{ trans_choice(':count note|:count notes', $this->notes->count()) }}</flux:text>
+                    </div>
+                </div>
+
+                @if ($this->notes->isEmpty())
+                    <x-empty-state
+                        icon="document-text"
+                        :heading="__('No notes yet')"
+                        :description="__('Add a sticky note to capture ideas, reminders, or context for this board.')"
+                    />
+                @else
+                    <div class="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+                        @foreach ($this->notes as $note)
+                            @php($noteColor = $note->color)
+                            <article wire:key="board-note-{{ $note->id }}" @class([
+                                'rounded-2xl border p-4 shadow-sm',
+                                'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-50' => $noteColor === 'amber',
+                                'border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-50' => $noteColor === 'mint',
+                                'border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-50' => $noteColor === 'sky',
+                                'border-rose-200 bg-rose-50 text-rose-950 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-50' => $noteColor === 'rose',
+                                'border-violet-200 bg-violet-50 text-violet-950 dark:border-violet-500/20 dark:bg-violet-500/10 dark:text-violet-50' => $noteColor === 'violet',
+                                'border-zinc-200 bg-zinc-50 text-zinc-950 dark:border-white/10 dark:bg-white/5 dark:text-zinc-50' => $noteColor === 'zinc',
+                            ])>
+                                @if ($editingNoteId === $note->id)
+                                    <form wire:submit="updateNote" class="space-y-3">
+                                        <flux:input wire:model="editingNoteTitle" :label="__('Title (optional)')" size="sm" />
+                                        <flux:textarea wire:model="editingNoteBody" :label="__('Note')" rows="4" />
+                                        <div class="flex flex-wrap gap-2">
+                                            @foreach (\App\Models\BoardNote::availableColors() as $color)
+                                                <label wire:key="edit-note-color-{{ $note->id }}-{{ $color }}" class="cursor-pointer">
+                                                    <input type="radio" wire:model="editingNoteColor" value="{{ $color }}" class="peer sr-only">
+                                                    <span @class([
+                                                        'block size-6 rounded-full ring-2 ring-offset-2 ring-offset-white transition peer-checked:ring-zinc-900 dark:ring-offset-zinc-900 dark:peer-checked:ring-white',
+                                                        'bg-amber-300' => $color === 'amber',
+                                                        'bg-emerald-300' => $color === 'mint',
+                                                        'bg-sky-300' => $color === 'sky',
+                                                        'bg-rose-300' => $color === 'rose',
+                                                        'bg-violet-300' => $color === 'violet',
+                                                        'bg-zinc-300' => $color === 'zinc',
+                                                        'ring-transparent' => $editingNoteColor !== $color,
+                                                    ])></span>
+                                                </label>
+                                            @endforeach
+                                        </div>
+                                        <div class="flex justify-end gap-2">
+                                            <flux:button type="button" variant="ghost" size="sm" wire:click="cancelEditingNote">{{ __('Cancel') }}</flux:button>
+                                            <flux:button type="submit" variant="primary" size="sm">{{ __('Save') }}</flux:button>
+                                        </div>
+                                    </form>
+                                @else
+                                    @if ($note->title)
+                                        <h3 class="text-sm font-semibold">{{ $note->title }}</h3>
+                                    @endif
+
+                                    <p @class(['whitespace-pre-line text-sm leading-6', 'mt-2' => (bool) $note->title])>{{ $note->body }}</p>
+
+                                    <div class="mt-4 flex items-center justify-between gap-3 text-xs opacity-75">
+                                        <span>{{ $note->user->name }}</span>
+                                        <span>{{ $note->created_at->diffForHumans() }}</span>
+                                    </div>
+
+                                    @canany(['update', 'delete'], $note)
+                                        <div class="mt-3 flex items-center gap-1">
+                                            @can('update', $note)
+                                                <flux:button variant="ghost" size="xs" icon="pencil" wire:click="startEditingNote({{ $note->id }})">{{ __('Edit') }}</flux:button>
+                                            @endcan
+                                            @can('delete', $note)
+                                                <flux:button variant="ghost" size="xs" icon="trash" class="text-red-600! dark:text-red-400!" wire:click="deleteNote({{ $note->id }})" wire:confirm="{{ __('Delete this note?') }}">{{ __('Delete') }}</flux:button>
+                                            @endcan
+                                        </div>
+                                    @endcanany
+                                @endif
+                            </article>
+                        @endforeach
+                    </div>
+                @endif
+            </section>
+        </div>
+    @endif
 
     @if ($canCreateTasks)
         <flux:modal name="board-task-create" class="max-w-xl">

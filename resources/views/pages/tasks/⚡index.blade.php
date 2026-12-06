@@ -102,6 +102,7 @@ new #[Title('Tasks')] class extends Component
 
         $task = Task::query()
             ->visibleTo(auth()->user())
+            ->with(['board.columns', 'project'])
             ->findOrFail($taskId);
 
         Gate::authorize('updateStatus', $task);
@@ -112,15 +113,41 @@ new #[Title('Tasks')] class extends Component
         )->validate();
 
         $newStatus = TaskStatus::from($validated['status']);
+        $oldStatus = $task->status;
 
-        if ($task->status === $newStatus) {
+        if ($oldStatus === $newStatus) {
             return;
         }
 
+        $column = $task->board?->columns()
+            ->where('maps_to', $newStatus->value)
+            ->orderBy('position')
+            ->first();
+
         $task->update([
             'status' => $newStatus,
+            'board_column_id' => $column?->id ?? $task->board_column_id,
             'completed_at' => $newStatus->isCompleted() ? ($task->completed_at ?? now()) : null,
         ]);
+
+        app(\App\Services\ActivityLogger::class)->log(
+            $task,
+            auth()->user(),
+            $newStatus->isCompleted() ? 'completed' : 'status_changed',
+            __(':name moved the task from :from to :to.', [
+                'name' => auth()->user()->name,
+                'from' => $oldStatus->label(),
+                'to' => $newStatus->label(),
+            ]),
+            ['from' => $oldStatus->value, 'to' => $newStatus->value],
+        );
+
+        app(\App\Services\NotificationDispatcher::class)->statusChanged(
+            $task,
+            auth()->user(),
+            $oldStatus->label(),
+            $newStatus->label(),
+        );
 
         Flux::toast(
             variant: 'success',

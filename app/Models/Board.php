@@ -34,6 +34,7 @@ use Illuminate\Support\Carbon;
  * @property-read Collection<int, User> $members
  * @property-read Collection<int, BoardColumn> $columns
  * @property-read Collection<int, Task> $tasks
+ * @property-read Collection<int, BoardNote> $notes
  */
 #[Fillable(['business_id', 'project_id', 'name', 'description', 'status', 'due_date', 'completed_at', 'created_by'])]
 class Board extends Model
@@ -114,6 +115,16 @@ class Board extends Model
     public function tasks(): HasMany
     {
         return $this->hasMany(Task::class);
+    }
+
+    /**
+     * Get the sticky notes for the board.
+     *
+     * @return HasMany<BoardNote, $this>
+     */
+    public function notes(): HasMany
+    {
+        return $this->hasMany(BoardNote::class)->latest();
     }
 
     /**

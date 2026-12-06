@@ -96,6 +96,83 @@ test('members cannot edit comments written by someone else', function () {
         ->assertStatus(403);
 });
 
+test('users cannot delete comments written by someone else', function () {
+    $author = User::factory()->create();
+    $member = User::factory()->create();
+    $project = Project::factory()->create(['owner_id' => $author->id]);
+    $task = Task::factory()->create([
+        'project_id' => $project->id,
+        'assigned_user_id' => $member->id,
+    ]);
+
+    $comment = Comment::factory()->create([
+        'commentable_type' => Task::class,
+        'commentable_id' => $task->id,
+        'user_id' => $author->id,
+    ]);
+
+    $this->actingAs($member);
+
+    Livewire::test('pages::collaboration.feed', ['subjectType' => 'task', 'subjectId' => $task->id])
+        ->call('deleteComment', $comment->id)
+        ->assertStatus(403);
+
+    $this->assertDatabaseHas('comments', ['id' => $comment->id]);
+});
+
+test('project managers cannot edit or delete another users comment', function () {
+    $author = User::factory()->create();
+    $manager = User::factory()->create();
+    $project = Project::factory()->create(['owner_id' => $manager->id]);
+    $task = Task::factory()->create([
+        'project_id' => $project->id,
+        'assigned_user_id' => $author->id,
+    ]);
+
+    $comment = Comment::factory()->create([
+        'commentable_type' => Task::class,
+        'commentable_id' => $task->id,
+        'user_id' => $author->id,
+        'body' => 'Original body',
+    ]);
+
+    $this->actingAs($manager);
+
+    Livewire::test('pages::collaboration.feed', ['subjectType' => 'task', 'subjectId' => $task->id])
+        ->call('startEditing', $comment->id)
+        ->assertStatus(403);
+
+    Livewire::test('pages::collaboration.feed', ['subjectType' => 'task', 'subjectId' => $task->id])
+        ->call('deleteComment', $comment->id)
+        ->assertStatus(403);
+
+    expect($comment->fresh()->body)->toBe('Original body');
+});
+
+test('users can reply to another users comment by prefilling the composer', function () {
+    $author = User::factory()->create(['name' => 'Alice Author']);
+    $member = User::factory()->create(['name' => 'Bob Member']);
+    $project = Project::factory()->create(['owner_id' => $author->id]);
+    $task = Task::factory()->create([
+        'project_id' => $project->id,
+        'assigned_user_id' => $member->id,
+    ]);
+
+    $comment = Comment::factory()->create([
+        'commentable_type' => Task::class,
+        'commentable_id' => $task->id,
+        'user_id' => $author->id,
+        'body' => 'Original body',
+    ]);
+
+    $this->actingAs($member);
+
+    Livewire::test('pages::collaboration.feed', ['subjectType' => 'task', 'subjectId' => $task->id])
+        ->call('replyToComment', $comment->id)
+        ->assertSet('body', '@Alice Author ')
+        ->assertDispatched('focus-comment-composer');
+});
+
 test('board comments notify board members and record activity', function () {
     Notification::fake();
 

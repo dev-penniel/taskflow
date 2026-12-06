@@ -5,6 +5,7 @@ use App\Enums\ProjectStatus;
 use App\Enums\TaskStatus;
 use App\Models\Project;
 use App\Models\User;
+use App\Services\NotificationDispatcher;
 use Flux\Flux;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
@@ -109,6 +110,12 @@ new #[Title('Project')] class extends Component
         ]);
 
         $this->project->members()->attach($validated['member_id'], ['role' => $validated['member_role']]);
+
+        $member = User::query()->find((int) $validated['member_id']);
+
+        if ($member !== null && ! $member->is(auth()->user())) {
+            app(NotificationDispatcher::class)->projectMemberAdded($this->project, auth()->user(), $member);
+        }
 
         $this->reset('member_id', 'member_role');
         $this->member_role = MemberRole::Member->value;

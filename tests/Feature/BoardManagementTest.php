@@ -355,3 +355,92 @@ test('managers can complete, archive and restore a board', function () {
     expect($board->fresh()->status)->toBe(BoardStatus::Active)
         ->and($board->fresh()->completed_at)->toBeNull();
 });
+
+test('board contributors can add sticky notes that are not tied to dates', function () {
+    $manager = User::factory()->create();
+    $project = Project::factory()->create(['owner_id' => $manager->id]);
+    $board = Board::factory()->create(['project_id' => $project->id]);
+
+    $this->actingAs($manager);
+
+    Livewire::test('pages::boards.show', ['board' => $board])
+        ->set('tab', 'notes')
+        ->set('noteTitle', 'Idea')
+        ->set('noteBody', 'Remember to clarify scope.')
+        ->set('noteColor', 'mint')
+        ->call('addNote')
+        ->assertHasNoErrors()
+        ->assertSet('noteTitle', '')
+        ->assertSet('noteBody', '')
+        ->assertSet('tab', 'notes');
+
+    $note = $board->notes()->firstOrFail();
+
+    expect($note->title)->toBe('Idea')
+        ->and($note->body)->toBe('Remember to clarify scope.')
+        ->and($note->color)->toBe('mint')
+        ->and($note->user_id)->toBe($manager->id)
+        ->and($note->getAttributes())->not->toHaveKey('due_date');
+});
+
+test('users can edit and delete only their own board notes', function () {
+    $owner = User::factory()->create();
+    $other = User::factory()->create();
+    $project = Project::factory()->create(['owner_id' => $owner->id]);
+    $board = Board::factory()->create(['project_id' => $project->id]);
+    $board->members()->attach($other->id, ['role' => MemberRole::Member->value]);
+
+    $note = $board->notes()->create([
+        'user_id' => $owner->id,
+        'title' => 'Original',
+        'body' => 'Original body',
+        'color' => 'amber',
+    ]);
+
+    $this->actingAs($other);
+
+    expect($other->can('update', $note))->toBeFalse()
+        ->and($other->can('delete', $note))->toBeFalse();
+
+    $this->assertDatabaseHas('board_notes', ['id' => $note->id, 'body' => 'Original body']);
+
+    $this->actingAs($owner);
+
+    Livewire::test('pages::boards.show', ['board' => $board])
+        ->call('startEditingNote', $note->id)
+        ->set('editingNoteTitle', 'Updated')
+        ->set('editingNoteBody', 'Updated body')
+        ->set('editingNoteColor', 'sky')
+        ->call('updateNote')
+        ->assertHasNoErrors();
+
+    expect($note->fresh()->title)->toBe('Updated')
+        ->and($note->fresh()->body)->toBe('Updated body')
+        ->and($note->fresh()->color)->toBe('sky');
+
+    Livewire::test('pages::boards.show', ['board' => $board])
+        ->call('deleteNote', $note->id)
+        ->assertHasNoErrors();
+
+    $this->assertDatabaseMissing('board_notes', ['id' => $note->id]);
+});
+
+test('board viewers cannot add sticky notes', function () {
+    $board = Board::factory()->create();
+    $viewer = User::factory()->create();
+
+    $board->business->members()->attach($viewer->id, [
+        'role' => BusinessRole::Member->value,
+        'is_active' => true,
+    ]);
+    $board->members()->attach($viewer->id, ['role' => MemberRole::Viewer->value]);
+
+    $this->actingAs($viewer);
+
+    Livewire::test('pages::boards.show', ['board' => $board])
+        ->set('noteBody', 'Should not save')
+        ->call('addNote')
+        ->assertForbidden();
+
+    expect($board->notes()->count())->toBe(0);
+});

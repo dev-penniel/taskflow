@@ -253,6 +253,23 @@ new class extends Component
     }
 
     /**
+     * Prefill the composer to reply to a comment.
+     */
+    public function replyToComment(int $commentId): void
+    {
+        $comment = $this->subject()->comments()->with('user')->findOrFail($commentId);
+
+        Gate::authorize('view', $comment);
+
+        $prefix = '@'.$comment->user->name.' ';
+        $this->body = str_starts_with($this->body, $prefix) ? $this->body : $prefix;
+        $this->editingCommentId = null;
+        $this->editingBody = '';
+
+        $this->dispatch('focus-comment-composer');
+    }
+
+    /**
      * Delete a comment.
      */
     public function deleteComment(int $commentId): void
@@ -323,6 +340,7 @@ new class extends Component
                         :label="__('Add a comment')"
                         rows="3"
                         :placeholder="__('Share an update, ask a question or tag the team...')"
+                        x-on:focus-comment-composer.window="$el.focus()"
                     />
 
                     @error('body')
@@ -415,12 +433,20 @@ new class extends Component
                                             </p>
                                         @endif
 
-                                        @if (auth()->user()->can('update', $comment))
-                                            <div class="mt-2 flex items-center gap-1">
+                                        <div class="mt-2 flex items-center gap-1">
+                                            @if ($this->canComment && $comment->user_id !== auth()->id())
+                                                <flux:button variant="ghost" size="xs" icon="arrow-uturn-left" wire:click="replyToComment({{ $comment->id }})">
+                                                    {{ __('Reply') }}
+                                                </flux:button>
+                                            @endif
+
+                                            @can('update', $comment)
                                                 <flux:button variant="ghost" size="xs" icon="pencil" wire:click="startEditing({{ $comment->id }})">
                                                     {{ __('Edit') }}
                                                 </flux:button>
+                                            @endcan
 
+                                            @can('delete', $comment)
                                                 <flux:button
                                                     variant="ghost"
                                                     size="xs"
@@ -431,8 +457,8 @@ new class extends Component
                                                 >
                                                     {{ __('Delete') }}
                                                 </flux:button>
-                                            </div>
-                                        @endif
+                                            @endcan
+                                        </div>
                                     @endif
                                 </div>
                             </div>

@@ -164,7 +164,7 @@ new #[Title('Create Task')] class extends Component
             'title' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:5000'],
             'project_id' => ['required', 'integer', Rule::in($this->projects->pluck('id')->all())],
-            'board_id' => ['nullable', 'integer', Rule::exists('boards', 'id')->where('project_id', $this->project_id)],
+            'board_id' => ['nullable', 'integer', Rule::in($this->boards->pluck('id')->all())],
             'assigned_user_id' => ['required', 'integer', Rule::in($this->users->pluck('id')->all())],
             'assignee_ids' => ['array'],
             'assignee_ids.*' => ['integer', Rule::in($this->users->pluck('id')->all())],
